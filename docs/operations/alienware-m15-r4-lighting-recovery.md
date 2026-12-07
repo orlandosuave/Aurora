@@ -12,7 +12,7 @@ This workstation deliberately uses a split controller setup:
 - **AlienFan and firmware/embedded-controller protections:** fan and thermal management, separately from lighting.
 - **Alienware Command Center (AWCC):** intentionally removed from this setup. Do not reinstall it as a first-line lighting fix.
 
-AWCC/Fusion/OC Controls services were not registered during the recovery checks. A leftover scheduled task, `\\AWCC\\Update`, was found and disabled (not deleted) to prevent it from running its scheduled installer/update. The separate `\\alienfx-gui` task was also disabled. Aurora's `\\AuroraStartup` task remained enabled.
+AWCC/Fusion/OC Controls services were not registered during the recovery checks. A leftover scheduled task, `\AWCC\Update`, was found and disabled (not deleted) to prevent it from running its scheduled installer/update. The separate `\alienfx-gui` task was also disabled. Aurora's `\AuroraStartup` task remained enabled.
 
 ## Symptoms and evidence
 
@@ -29,14 +29,14 @@ AWCC/Fusion/OC Controls services were not registered during the recovery checks.
 The following sequence was used during the successful recovery. Keep the order and preserve backups.
 
 1. **Prevent the unwanted Dell updater from running.**
-   - Disable `\\AWCC\\Update` if it exists in this deliberately AWCC-free setup.
+   - Disable `\AWCC\Update` if it exists in this deliberately AWCC-free setup.
    - Verify its `Enabled` property is `False`.
    - Leave the task disabled for auditability; do not delete it blindly.
    - Do not remove chipset, HID, firmware, or thermal drivers as part of a lighting repair.
 
 2. **Back up AlienFX user configuration before low-level work.**
-   - Export `HKCU\\Software\\AlienFX_SDK`.
-   - Export `HKCU\\Software\\Alienfxgui`.
+   - Export `HKCU\Software\AlienFX_SDK`.
+   - Export `HKCU\Software\Alienfxgui`.
    - The recovery session saved both exports under the local `Aurora-Backups` directory.
 
 3. **Reset the low-level lighting controller.**
@@ -48,7 +48,7 @@ The following sequence was used during the successful recovery. Keep the order a
    - The live Aurora folder contained LightFX 10.2.0.0 while the Device Manager executable was older.
    - The 10.2.0.0 DLL was backed up.
    - Aurora was stopped before replacing the runtime DLL.
-   - The installed, known-good LightFX 9.6.2.0 DLL was restored to Aurora's `AuroraDeviceManager\\x64` folder.
+   - The installed, known-good LightFX 9.6.2.0 DLL was restored to Aurora's `AuroraDeviceManager\x64` folder.
    - Aurora was restarted using its interactive startup task. The loaded module was verified as **9.6.2.0**.
    - Do not overwrite a working DLL without first preserving the current file and verifying architecture/version compatibility.
 
@@ -73,7 +73,7 @@ The software-side checks after restoring Aurora showed:
 - Loaded `LightFX.dll` version: **9.6.2.0**.
 - Device log: **82/82** keyboard lights and **3/4** Tron/power lights mapped; initialization successful.
 - Batman profile ID `community-mw-20373` selected and persisted after startup.
-- `\\AWCC\\Update` remained disabled.
+- `\AWCC\Update` remained disabled.
 - Razer/OpenRGB initialization remained separate from the Alienware LightFX path.
 
 The operator then confirmed that both Alienware lighting zones were visibly working. Treat that visual confirmation as the success criterion; an SDK status or zero exit code alone is insufficient.
@@ -88,8 +88,8 @@ The important diagnostic lesson is that device enumeration and successful SDK in
 
 After future Windows or Aurora updates:
 
-- [ ] Confirm AWCC remains absent from this custom setup and `\\AWCC\\Update` remains disabled.
-- [ ] Confirm `\\alienfx-gui` has not been re-enabled.
+- [ ] Confirm AWCC remains absent from this custom setup and `\AWCC\Update` remains disabled.
+- [ ] Confirm `\alienfx-gui` has not been re-enabled.
 - [ ] Confirm Aurora loads the approved LightFX DLL version before changing it.
 - [ ] Confirm the Batman profile remains selected.
 - [ ] Visually inspect Alienware keyboard and lid lighting after a cold boot.
