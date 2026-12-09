@@ -10,6 +10,7 @@ internal sealed class ManagedOpenRgbEngine
     private readonly object _gate = new();
     private Process? _child;
     private int _port;
+    private bool _ready;
 
     internal async Task EnsureStartedAsync(string executable, string configDirectory, int port,
         CancellationToken cancellationToken)
@@ -22,7 +23,13 @@ internal sealed class ManagedOpenRgbEngine
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (_child is { HasExited: false } && _port == port)
+            {
+                if (!_ready)
+                    throw new InvalidOperationException("Bundled OpenRGB startup is already in progress.");
+                if (!OpenRgbSdkReadiness.OwnsListener(port, _child.Id))
+                    throw new InvalidOperationException("Bundled OpenRGB no longer owns its SDK listener.");
                 return;
+            }
             Stop();
             if (!File.Exists(executable))
                 throw new FileNotFoundException("Bundled OpenRGB engine is missing.", executable);
@@ -56,11 +63,12 @@ internal sealed class ManagedOpenRgbEngine
             };
             foreach (var argument in new[] { "--server", "--server-host", "127.0.0.1",
                          "--server-port", port.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                         "--noautoconnect", "--config", configDirectory })
+                         "--nodetect", "--noautoconnect", "--config", configDirectory })
                 start.ArgumentList.Add(argument);
             child = Process.Start(start) ?? throw new InvalidOperationException("Could not start OpenRGB engine.");
             _child = child;
             _port = port;
+            _ready = false;
         }
 
         try
@@ -78,12 +86,18 @@ internal sealed class ManagedOpenRgbEngine
 
                 try
                 {
-                    using var client = new TcpClient(AddressFamily.InterNetwork);
-                    await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+                    if (!OpenRgbSdkReadiness.OwnsListener(port, child.Id))
+                    {
+                        await Task.Delay(250, timeout.Token);
+                        continue;
+                    }
+                    await OpenRgbSdkReadiness.VerifyProtocolAsync(port, timeout.Token);
                     lock (_gate)
                     {
-                        if (_child != child || child.HasExited)
-                            throw new InvalidOperationException("Bundled OpenRGB engine exited during SDK startup.");
+                        if (_child != child || child.HasExited ||
+                            !OpenRgbSdkReadiness.OwnsListener(port, child.Id))
+                            throw new InvalidOperationException("Bundled OpenRGB lost SDK ownership during startup.");
+                        _ready = true;
                     }
                     return;
                 }
@@ -118,7 +132,7 @@ internal sealed class ManagedOpenRgbEngine
         lock (_gate)
         {
             var child = _child;
-            _child = null;
+            _ready = false;
             if (child == null)
                 return;
             try
@@ -136,7 +150,12 @@ internal sealed class ManagedOpenRgbEngine
             }
             finally
             {
-                child.Dispose();
+                // Retain ownership if termination failed; never start a second writer.
+                if (child.HasExited)
+                {
+                    _child = null;
+                    child.Dispose();
+                }
             }
         }
     }
