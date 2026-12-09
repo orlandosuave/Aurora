@@ -1,0 +1,29 @@
+--- a/Project-Aurora/Project-Aurora/LiveProfileControl.cs
++++ b/Project-Aurora/Project-Aurora/LiveProfileControl.cs
+@@ -109,6 +109,26 @@
+             ?? throw new InvalidOperationException("Application unavailable.");
+         if (!app.Initialized || app.Disposed || app.Profile == null)
+             throw new InvalidOperationException("Application not initialized.");
++        if (verb == "list")
++            return new JObject
++            {
++                ["ok"] = true, ["application"] = app.Config.ID,
++                ["activeId"] = Id(app.Profile),
++                ["profiles"] = new JArray(app.Profiles.Select(p => new JObject
++                {
++                    ["id"] = Id(p), ["name"] = p.ProfileName,
++                    ["active"] = ReferenceEquals(app.Profile, p)
++                }))
++            };
++        if (verb == "effects")
++            return new JObject
++            {
++                ["ok"] = true, ["application"] = app.Config.ID,
++                ["effects"] = new JArray(app.AllowedLayers.Select(l => l.Type)
++                    .Where(t => IsBuiltInHandler(app, t))
++                    .Select(t => t.FullName + ", AuroraRgb")
++                    .Distinct().OrderBy(n => n, StringComparer.Ordinal))
++            };
+         if (verb == "status")
+             return Describe(app, app.Profile, false);
+         if (verb == "select")
