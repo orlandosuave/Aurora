@@ -44,9 +44,12 @@ public partial class Control_Keybind
 
     private void InputEventsKeyDown(object? sender, KeyboardKeyEventArgs e)
     {
+        var session = _recordingSession;
+        if (session == null || !session.AcceptingInput) return;
+
         Dispatcher.BeginInvoke(() =>
             {
-                if (!Equals(_ActiveKeybind)) return;
+                if (!ReferenceEquals(_recordingSession, session) || !ReferenceEquals(_ActiveKeybind, this)) return;
                 var pressedKeys = e.PressedKeys;
 
                 if (ContextKeybind != null)
@@ -60,12 +63,19 @@ public partial class Control_Keybind
             }, DispatcherPriority.Input);
     }
 
+    private sealed class RecordingSession
+    {
+        public volatile bool AcceptingInput = true;
+    }
+
+    private volatile RecordingSession? _recordingSession;
     private bool _isRecording;
     public void Start()
     {
         if (_ActiveKeybind != null)
             _ActiveKeybind.Stop();
 
+        _recordingSession = new RecordingSession();
         _isRecording = true;
         _ActiveKeybind = this;
 
@@ -74,9 +84,11 @@ public partial class Control_Keybind
 
     public void Stop()
     {
+        _recordingSession = null;
         buttonToggleAssign.Content = "Assign";
         _isRecording = false;
-        _ActiveKeybind = null;
+        if (ReferenceEquals(_ActiveKeybind, this))
+            _ActiveKeybind = null;
         KeybindUpdated?.Invoke(this, ContextKeybind);
     }
 
@@ -90,12 +102,23 @@ public partial class Control_Keybind
 
     private void Grid_LostFocus(object? sender, RoutedEventArgs e)
     {
-        Stop();
+        var session = _recordingSession;
+        if (session == null || !ReferenceEquals(_ActiveKeybind, this)) return;
+
+        // Reject new input immediately, but let already queued key events finish
+        // before ending the recording. Tab and shell shortcuts can move focus.
+        session.AcceptingInput = false;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(_recordingSession, session))
+                Stop();
+        }, DispatcherPriority.Input);
     }
 
     private void Grid_KeyDown(object? sender, KeyEventArgs e)
     {
-        if ((e.Key.Equals(Key.Down) || e.Key.Equals(Key.Up) || e.Key.Equals(Key.Left) || e.Key.Equals(Key.Right)) && _isRecording)
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (_isRecording && key is Key.Down or Key.Up or Key.Left or Key.Right or Key.Tab)
             e.Handled = true;
     }
 
@@ -107,6 +130,8 @@ public partial class Control_Keybind
 
     private async void Control_Keybind_OnUnloaded(object sender, RoutedEventArgs e)
     {
+        if (ReferenceEquals(_ActiveKeybind, this))
+            Stop();
         (await InputsModule.InputEvents).KeyDown -= InputEventsKeyDown;
     }
 }
