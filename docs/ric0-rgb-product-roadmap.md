@@ -19,12 +19,12 @@ This product branch derives from feature/managed-openrgb-engine. Its experimenta
 ## Compatibility target
 Target every device supported by the selected upstream OpenRGB release, subject to OS, firmware, hardware permissions and per-device limitations. Retain Aurora-native devices as additional coverage. A supported controller is not necessarily capable of every effect or hardware mode. Build a versioned inventory and compare upstream vs product discovery, zone/LED mapping, direct mode, hardware modes, brightness, persistence, reconnect and error handling. Distinguish inherited, simulated, physically verified, unsupported and regressed. Never claim complete tested coverage until evidence exists. Do not enable risky or experimental hardware detection by default.
 
-## Delivery milestones
-1. Inventory upstream capabilities and existing CLI work; reconcile branches without losing fixes.
+## Delivery milestones — CLI first (user approved)
+1. Recover and reconcile existing CLI implementation without losing fixes. Inventory every actionable GUI operation and backend capability, map to a stable command, and implement/test missing commands against the same application services. CLI parity is a blocking gate before UI redesign or hardware-engine rollout. See [CLI-first contract](ric0-rgb-cli-first.md).
 2. Audit engine source and licenses; build a pinned engine and create a hardware-free integration test suite for protocol negotiation, identity, ownership, crash recovery, shutdown, timeout and restart.
 3. Package and validate managed mode with explicit device allowlists. Retain external OpenRGB as fallback. Test Alienware and Razer separately, then together; verify reboot, sleep, hotplug, frame latency and rollback.
 4. Implement feature parity for device controls and OpenRGB profile/mode operations, including a plugin compatibility assessment. Generate machine-readable per-device capability and test coverage reports.
-5. Implement complete shared CLI/API and profile generator integration; preserve Aurora game and effects features.
+5. Extend the established CLI/API to cover every new hardware-engine operation and profile generator capability; preserve Aurora game and effects features. No new GUI operation may ship without its CLI counterpart.
 6. Redesign and rebrand UI, installer, icon, documentation, executable identity, and update channel; verify accessibility and old-profile migration.
 7. Validate clean Windows installs and upgrades. Publish preview only after passing gates; then port platform-neutral pieces to Linux/macOS and validate native integrations on each OS.
 
