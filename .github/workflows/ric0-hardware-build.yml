@@ -1,0 +1,59 @@
+name: RIC0 RGB isolated hardware build
+on:
+  push:
+    branches: [feature/ric0-rgb-hardware-hardening]
+    paths:
+      - '.github/workflows/ric0-hardware-build.yml'
+      - 'third-party/openrgb-headless'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-source-build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve pinned source
+        shell: bash
+        run: |
+          git submodule update --init -- third-party/openrgb-headless
+          test "$(git -C third-party/openrgb-headless rev-parse HEAD)" = e9602e76a83630a6283ccbc4051cb733cece999a
+      - name: Install Qt build tools
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          host: windows
+          target: desktop
+          arch: win64_msvc2019_64
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install jom
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://download.qt.io/official_releases/jom/jom_1_1_4.zip -OutFile jom.zip
+          Expand-Archive -Path jom.zip -DestinationPath jom
+          Add-Content -Path $env:GITHUB_PATH -Value "$pwd\jom"
+      - name: Build only; do not start hardware detection
+        shell: cmd
+        working-directory: third-party/openrgb-headless
+        run: |
+          qmake OpenRGB.pro CONFIG+=release
+          if errorlevel 1 exit /b 1
+          jom -j %NUMBER_OF_PROCESSORS%
+      - name: Verify output and dependencies (no execution)
+        shell: pwsh
+        working-directory: third-party/openrgb-headless
+        run: |
+          $exe = Get-Item release/OpenRGB.exe -ErrorAction SilentlyContinue
+          if (-not $exe) { $exe = Get-Item OpenRGB.exe -ErrorAction Stop }
+          $dependencies = & dumpbin /dependents $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency inspection failed' }
+          $dependencies
+          if ($dependencies -match 'Qt[56].*\.dll') { throw 'Unexpected Qt runtime dependency' }
+          Get-FileHash -Algorithm SHA256 $exe.FullName
+          Write-Host "Built pinned candidate: $($exe.Length) bytes. Not approved for hardware use."
