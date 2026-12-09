@@ -75,6 +75,7 @@ class Program
                 Global.LightingStateManager = manager;
                 manager.RegisterLayer<SolidColorLayerHandler>();
                 manager.RegisterLayer<BreathingLayerHandler>();
+                manager.RegisterLayer<BlinkingLayerHandler>();
                 manager.RegisterLayer<GradientFillLayerHandler>();
                 manager.RegisterLayer<GradientLayerHandler>();
                 manager.RegisterLayer<InteractiveLayerHandler>();
@@ -267,6 +268,68 @@ class Program
                     remove["confirm"] = true;
                     Assert(Ok(await Request(remove)) && !app.Profile.Layers.Contains(copied) && app.Profile.Layers.Contains(original), "remove only selected layer");
                     Assert(!Ok(await Request(remove)), "stale removal rejected");
+                }
+                var catalog = await Request(Q("keys-list"));
+                Assert(Ok(catalog) && catalog["keys"]!.Values<string>().Contains("ESC") &&
+                    !catalog["keys"]!.Values<string>().Contains("NONE"), "logical key catalog");
+                var keys = (JObject)opacity.DeepClone(); keys["command"] = "layer-keys";
+                keys["keys"] = new JArray("ESC", "F1", "F2");
+                var keyResult = await Request(keys);
+                Assert(Ok(keyResult) && app.Profile!.Layers[i].Handler.Properties._Sequence.Keys.Select(k => k.ToString())
+                    .SequenceEqual(new[] {"ESC", "F1", "F2"}), "set ordered affected keys");
+                keys["keys"] = new JArray("ESC", "NOT_A_KEY");
+                Assert(!Ok(await Request(keys)) && app.Profile!.Layers[i].Handler.Properties._Sequence.Keys.Count == 3, "invalid key leaves previous sequence intact");
+                keys["keys"] = new JArray("ESC", "ESC");
+                Assert(!Ok(await Request(keys)), "duplicate key rejected");
+                keys["keys"] = new JArray("1");
+                Assert(!Ok(await Request(keys)), "numeric enum text rejected");
+                keys["keys"] = new JArray("NONE");
+                Assert(!Ok(await Request(keys)), "NONE rejected");
+                keys["keys"] = new JArray();
+                Assert(Ok(await Request(keys)) && app.Profile!.Layers[i].Handler.Properties._Sequence.Keys.Count == 0, "empty affected key sequence");
+                keys["command"] = "layer-exclusions"; keys["keys"] = new JArray("F3");
+                Assert(Ok(await Request(keys)) && app.Profile!.Layers[i].Handler.Properties._Exclusion.Keys.Single().ToString() == "F3", "set excluded keys");
+                var mode = (JObject)opacity.DeepClone(); mode["command"] = "layer-render-mode"; mode["mode"] = "Multiply";
+                Assert(Ok(await Request(mode)) && app.Profile!.Layers[i].Handler.Properties.RenderMode.ToString() == "Multiply", "set render mode");
+                mode["mode"] = "999";
+                Assert(!Ok(await Request(mode)), "invalid render mode rejected");
+                var secondColor = (JObject)opacity.DeepClone(); secondColor["command"] = "layer-secondary"; secondColor["color"] = "#FF445566";
+                Assert(!Ok(await Request(secondColor)), "solid layer rejects secondary color");
+                var speed = (JObject)opacity.DeepClone(); speed["command"] = "layer-speed"; speed["value"] = 2.5;
+                Assert(!Ok(await Request(speed)), "solid layer rejects unsupported speed");
+                var breath = Q("layer-add", id:createdId); breath["name"] = "CLI breathe";
+                breath["handler"] = "AuroraRgb.Settings.Layers.BreathingLayerHandler, AuroraRgb";
+                var breathAdded = await Request(breath);
+                Assert(Ok(breathAdded), "add breathing layer");
+                var bi = app.Profile!.Layers.ToList().FindIndex(l => l.Name == "CLI breathe");
+                if (bi >= 0)
+                {
+                    secondColor["index"] = bi; secondColor["expectedName"] = "CLI breathe";
+                    secondColor["expectedHandler"] = "AuroraRgb.Settings.Layers.BreathingLayerHandler";
+                    var two = (LayerHandlerProperties2Color)app.Profile.Layers[bi].Handler.Properties;
+                    Assert(Ok(await Request(secondColor)) && two.SecondaryColor.ToArgb() == unchecked((int)0xFF445566), "set secondary color");
+                    secondColor["color"] = "#BAD";
+                    Assert(!Ok(await Request(secondColor)), "reject invalid secondary color");
+                    speed["index"] = bi; speed["expectedName"] = "CLI breathe";
+                    speed["expectedHandler"] = secondColor["expectedHandler"]!.DeepClone();
+                    var bp = (BreathingLayerHandlerProperties)two;
+                    Assert(Ok(await Request(speed)) && bp.EffectSpeed == 2.5, "set breathing speed");
+                    speed["value"] = 101;
+                    Assert(!Ok(await Request(speed)) && bp.EffectSpeed == 2.5, "speed bound preserves prior value");
+                }
+                var blink = Q("layer-add", id:createdId); blink["name"] = "CLI blink";
+                blink["handler"] = "AuroraRgb.Settings.Layers.BlinkingLayerHandler, AuroraRgb";
+                Assert(Ok(await Request(blink)), "add blinking layer");
+                var bli = app.Profile!.Layers.ToList().FindIndex(l => l.Name == "CLI blink");
+                if (bli >= 0)
+                {
+                    speed["index"] = bli; speed["expectedName"] = "CLI blink";
+                    speed["expectedHandler"] = "AuroraRgb.Settings.Layers.BlinkingLayerHandler";
+                    speed["value"] = 3.5;
+                    var blinkProps = (BlinkingLayerHandlerProperties)app.Profile.Layers[bli].Handler.Properties;
+                    Assert(Ok(await Request(speed)) && blinkProps.EffectSpeed == 3.5f, "set blinking speed");
+                    speed["value"] = 0;
+                    Assert(!Ok(await Request(speed)) && blinkProps.EffectSpeed == 3.5f, "reject blinking speed below minimum");
                 }
                 Assert((int?)baseline["processId"] == Environment.ProcessId && (int?)rollback["processId"] == Environment.ProcessId, "same process throughout");
             }

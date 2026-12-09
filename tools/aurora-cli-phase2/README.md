@@ -39,3 +39,14 @@ Create selects the new profile using the native application method. Rename prese
 .\aurora.ps1 layer remove -Id 'profile-id' -Index 0 -ExpectedName 'Solid' -ExpectedHandler 'AuroraRgb.Settings.Layers.SolidColorLayerHandler' -ConfirmRemoval
 ```
 Export returns native serialized profile JSON in the response's `profileJson` string (2 MiB serialized limit). Clone defaults to inactive, accepts `-Activate`, uses a distinct ID and the existing validated import policy (nonempty allowlisted layers, no enabled script metadata; unsupported metadata is rejected). Duplicate inserts adjacent to the original and uses native layer cloning. Remove requires explicit confirmation. All existing indexed layer writes now reject ambiguous matching name/handler snapshots. The UI can still resolve ambiguous legacy layers; stable layer IDs are a future improvement. Native save requests are not disk acknowledgements.
+
+## Product-integrated Phase 5
+```powershell
+.\aurora.ps1 keys list
+.\aurora.ps1 layer keys -Id 'profile-id' -Index 0 -ExpectedName 'Solid' -ExpectedHandler 'AuroraRgb.Settings.Layers.SolidColorLayerHandler' -Keys ESC,F1,F2
+.\aurora.ps1 layer exclusions -Id 'profile-id' -Index 0 -ExpectedName 'Solid' -ExpectedHandler 'AuroraRgb.Settings.Layers.SolidColorLayerHandler' -Keys F3
+.\aurora.ps1 layer secondary -Id 'profile-id' -Index 0 -ExpectedName 'Breath' -ExpectedHandler 'AuroraRgb.Settings.Layers.BreathingLayerHandler' -Color '#FF445566'
+.\aurora.ps1 layer render-mode -Id 'profile-id' -Index 0 -ExpectedName 'Solid' -ExpectedHandler 'AuroraRgb.Settings.Layers.SolidColorLayerHandler' -Mode Multiply
+.\aurora.ps1 layer speed -Id 'profile-id' -Index 0 -ExpectedName 'Breath' -ExpectedHandler 'AuroraRgb.Settings.Layers.BreathingLayerHandler' -Value 2.5
+```
+Key catalog represents logical Aurora keys, not physically detected device capabilities. Affected keys switch the base sequence to explicit key mode; empty arrays clear selection. Exclusions replace the base exclusion sequence. Key names are case-sensitive symbolic enum names; duplicates and NONE are rejected. Secondary color is restricted to two-color handlers. Speed currently supports breathing and blinking only; CLI policy bounds speed to 1–100. Layer list exposes base sequences and effective render mode, secondary color and speed (overrides can change effective values). Native persistence remains asynchronous.

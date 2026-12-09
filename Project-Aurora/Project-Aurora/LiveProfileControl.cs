@@ -9,6 +9,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using AuroraRgb.EffectsEngine;
+using Common.Devices;
 using AuroraRgb.Settings;
 using AuroraRgb.Settings.Layers;
 using AuroraRgb.Utils.Json;
@@ -117,6 +119,8 @@ internal sealed class LiveProfileControl : IDisposable
         }
         if (verb == "settings-list" || verb == "settings-get" || verb == "settings-set")
             return BrightnessSettings(request, verb);
+        if (verb == "keys-list")
+            return new JObject { ["ok"] = true, ["keys"] = new JArray(Enum.GetNames<DeviceKeys>().Where(n => n != "NONE")) };
         var appId = (string?)request["application"];
         if (string.IsNullOrWhiteSpace(appId) || appId.Length > 128)
             throw new InvalidDataException("Explicit application required.");
@@ -172,7 +176,9 @@ internal sealed class LiveProfileControl : IDisposable
         }
         if (verb == "inspect" || verb == "profile-rename" || verb == "profile-export" || verb == "profile-clone" || verb == "layers" || verb == "layer-rename" ||
             verb == "layer-enable" || verb == "layer-move" || verb == "layer-add" ||
-            verb == "layer-opacity" || verb == "layer-color" || verb == "layer-duplicate" || verb == "layer-remove")
+            verb == "layer-opacity" || verb == "layer-color" || verb == "layer-duplicate" || verb == "layer-remove" ||
+            verb == "layer-keys" || verb == "layer-exclusions" || verb == "layer-secondary" ||
+            verb == "layer-render-mode" || verb == "layer-speed")
         {
             var id = (string?)request["id"];
             var targetProfile = app.Profiles.SingleOrDefault(p => string.Equals(Id(p), id, StringComparison.OrdinalIgnoreCase))
@@ -280,13 +286,49 @@ internal sealed class LiveProfileControl : IDisposable
                     layer.Handler.Properties._LayerOpacity = value;
                 }
                 else if (verb == "layer-color")
+                    layer.Handler.Properties._PrimaryColor = ReadColor(request);
+                else if (verb == "layer-secondary")
                 {
-                    var value = (string?)request["color"];
-                    if (value == null || value.Length != 9 || value[0] != '#' ||
-                        !uint.TryParse(value.AsSpan(1), System.Globalization.NumberStyles.AllowHexSpecifier,
-                            System.Globalization.CultureInfo.InvariantCulture, out var argb))
-                        throw new InvalidDataException("Color must be #AARRGGBB.");
-                    layer.Handler.Properties._PrimaryColor = Color.FromArgb(unchecked((int)argb));
+                    if (layer.Handler.Properties is not LayerHandlerProperties2Color two)
+                        throw new InvalidDataException("This effect does not support a secondary color.");
+                    two.SecondaryColor = ReadColor(request);
+                    two.OnPropertiesChanged(null);
+                }
+                else if (verb == "layer-keys" || verb == "layer-exclusions")
+                {
+                    var sequence = ReadKeys(request);
+                    var props = layer.Handler.Properties;
+                    if (verb == "layer-keys")
+                    {
+                        if (props._Sequence == null)
+                            throw new InvalidDataException("This effect does not expose an affected key sequence.");
+                        // Keep the existing freeform object and its event subscriptions.
+                        props._Sequence.Keys = sequence.Keys;
+                        props._Sequence.Type = KeySequenceType.Sequence;
+                    }
+                    else props._Exclusion = sequence;
+                    props.OnPropertiesChanged(null);
+                }
+                else if (verb == "layer-render-mode")
+                {
+                    layer.Handler.Properties.RenderMode = ReadEnum<RenderMode>(request["mode"], "render mode");
+                    layer.Handler.Properties.OnPropertiesChanged(null);
+                }
+                else if (verb == "layer-speed")
+                {
+                    if (request["value"]?.Type != JTokenType.Float && request["value"]?.Type != JTokenType.Integer)
+                        throw new InvalidDataException("Numeric speed required.");
+                    var speed = (double)request["value"]!;
+                    if (!double.IsFinite(speed) || speed < 1 || speed > 100)
+                        throw new InvalidDataException("CLI speed must be between 1 and 100.");
+                    var props = layer.Handler.Properties;
+                    switch (props)
+                    {
+                        case BreathingLayerHandlerProperties breathing: breathing.EffectSpeed = speed; break;
+                        case BlinkingLayerHandlerProperties blinking: blinking.EffectSpeed = (float)speed; break;
+                        default: throw new InvalidDataException("Speed is not yet supported for this effect.");
+                    }
+                    props.OnPropertiesChanged(null);
                 }
                 else
                     layers.Move(index, ReadIndex(request, "destination", layers.Count));
@@ -301,7 +343,14 @@ internal sealed class LiveProfileControl : IDisposable
                     ["index"] = i, ["name"] = l.Name, ["enabled"] = l.Enabled,
                     ["handler"] = l.Handler.GetType().FullName,
                     ["opacity"] = l.Handler.Properties._LayerOpacity,
-                    ["primaryColor"] = l.Handler.Properties._PrimaryColor is Color c ? "#" + c.ToArgb().ToString("X8") : null
+                    ["primaryColor"] = l.Handler.Properties._PrimaryColor is Color c ? "#" + c.ToArgb().ToString("X8") : null,
+                    ["secondaryColorEffective"] = l.Handler.Properties is LayerHandlerProperties2Color two ? "#" + two.SecondaryColor.ToArgb().ToString("X8") : null,
+                    ["keys"] = DescribeKeys(l.Handler.Properties._Sequence),
+                    ["exclusions"] = DescribeKeys(l.Handler.Properties._Exclusion),
+                    ["renderModeEffective"] = l.Handler.Properties.RenderMode.ToString(),
+                    ["speedEffective"] = l.Handler.Properties switch { BreathingLayerHandlerProperties breathing => (double?)breathing.EffectSpeed,
+                        BlinkingLayerHandlerProperties blinking => (double?)blinking.EffectSpeed, _ => null },
+                    ["supportedRenderModes"] = new JArray(Enum.GetNames<RenderMode>())
                 }))
             };
         }
@@ -358,6 +407,36 @@ internal sealed class LiveProfileControl : IDisposable
             throw new InvalidDataException("Invalid name.");
         return name;
     }
+
+    private static Color ReadColor(JObject request)
+    {
+        var value = (string?)request["color"];
+        if (request["color"]?.Type != JTokenType.String || value == null || value.Length != 9 || value[0] != '#' ||
+            !uint.TryParse(value.AsSpan(1), System.Globalization.NumberStyles.AllowHexSpecifier,
+                System.Globalization.CultureInfo.InvariantCulture, out var argb))
+            throw new InvalidDataException("Color must be #AARRGGBB.");
+        return Color.FromArgb(unchecked((int)argb));
+    }
+
+    private static T ReadEnum<T>(JToken? token, string label) where T : struct, Enum
+    {
+        if (token?.Type != JTokenType.String || !Enum.GetNames<T>().Contains((string)token!, StringComparer.Ordinal))
+            throw new InvalidDataException("Invalid " + label + "; use a listed symbolic name.");
+        return Enum.Parse<T>((string)token!);
+    }
+
+    private static KeySequence ReadKeys(JObject request)
+    {
+        if (request["keys"] is not JArray keys || keys.Count > 2048)
+            throw new InvalidDataException("Explicit key array (maximum 2048 entries) required.");
+        var parsed = keys.Select(k => ReadEnum<DeviceKeys>(k, "device key")).ToArray();
+        if (parsed.Contains(DeviceKeys.NONE) || parsed.Distinct().Count() != parsed.Length)
+            throw new InvalidDataException("NONE and duplicate keys are not permitted.");
+        return new KeySequence(parsed);
+    }
+
+    private static JObject? DescribeKeys(KeySequence? sequence) => sequence == null ? null :
+        new JObject { ["type"] = sequence.Type.ToString(), ["keys"] = new JArray(sequence.Keys.Select(k => k.ToString())) };
 
     private static double ReadUnit(JObject request)
     {
