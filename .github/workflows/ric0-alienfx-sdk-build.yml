@@ -30,7 +30,7 @@ jobs:
           $project = 'third-party/alien-tools/AlienRGB-SDK/AlienRGB_SDK/AlienRGB_SDK_noACPI.vcxproj'
           $out = Join-Path $env:RUNNER_TEMP 'ric0-alien-sdk-out'
           $obj = Join-Path $env:RUNNER_TEMP 'ric0-alien-sdk-obj'
-          msbuild $project /t:Rebuild /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 "/p:OutDir=$out\" "/p:IntDir=$obj\"
+          msbuild $project /t:Rebuild /m /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$out\" "/p:IntDir=$obj\"
           if ($LASTEXITCODE -ne 0) { throw 'SDK build failed' }
           $libs = Get-ChildItem $out -Filter '*.lib'
           if (-not $libs) { throw 'No SDK library produced' }
