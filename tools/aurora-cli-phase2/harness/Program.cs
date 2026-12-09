@@ -198,6 +198,39 @@ class Program
                         }), "all supplied primary colors and alpha preserved");
                     }
                 }
+                var newProfile = Q("profile-create"); newProfile["name"] = "CLI phase 3";
+                var created = await Request(newProfile);
+                Assert(Ok(created) && (bool?)created["active"] == true, "create native profile");
+                Assert(!Ok(await Request(newProfile)), "duplicate profile name rejected");
+                var createdId = (string?)created["id"];
+                var renameProfile = Q("profile-rename", id:createdId); renameProfile["name"] = "CLI renamed";
+                Assert(Ok(await Request(renameProfile)) && app.Profile!.ProfileName == "CLI renamed", "rename profile");
+                var add = Q("layer-add", id:createdId); add["name"] = "CLI added";
+                add["handler"] = "AuroraRgb.Settings.Layers.ScriptLayerHandler, AuroraRgb";
+                Assert(!Ok(await Request(add)), "reject script layer creation");
+                add["handler"] = "AuroraRgb.Settings.Layers.SolidColorLayerHandler, AuroraRgb";
+                var added = await Request(add);
+                Assert(Ok(added) && app.Profile!.Layers.Any(l => l.Name == "CLI added"), "add built-in layer");
+                var i = app.Profile!.Layers.ToList().FindIndex(l => l.Name == "CLI added");
+                var opacity = Q("layer-opacity", id:createdId); opacity["index"] = i;
+                opacity["expectedName"] = "CLI added"; opacity["expectedHandler"] = "AuroraRgb.Settings.Layers.SolidColorLayerHandler";
+                opacity["value"] = 0.25;
+                Assert(Ok(await Request(opacity)) && app.Profile.Layers[i].Handler.Properties._LayerOpacity == 0.25, "set layer opacity");
+                opacity["value"] = -1;
+                Assert(!Ok(await Request(opacity)) && app.Profile.Layers[i].Handler.Properties._LayerOpacity == 0.25, "reject invalid opacity");
+                var color = (JObject)opacity.DeepClone(); color["command"] = "layer-color"; color["color"] = "#FF112233";
+                Assert(Ok(await Request(color)) && app.Profile.Layers[i].Handler.Properties._PrimaryColor?.ToArgb() == unchecked((int)0xFF112233), "set primary color");
+                color["color"] = "invalid";
+                Assert(!Ok(await Request(color)), "reject invalid primary color");
+                Assert(Ok(await Request(Q("application-inspect"))), "inspect application");
+                var appEnable = Q("application-enable"); appEnable["enabled"] = false;
+                Assert(Ok(await Request(appEnable)) && !app.Settings!.IsEnabled, "disable application");
+                appEnable["enabled"] = true;
+                Assert(Ok(await Request(appEnable)) && app.Settings!.IsEnabled, "enable application");
+                var overlayEnable = Q("application-overlay"); overlayEnable["enabled"] = false;
+                Assert(Ok(await Request(overlayEnable)) && !app.Settings!.IsOverlayEnabled, "disable application overlay");
+                overlayEnable["enabled"] = true;
+                Assert(Ok(await Request(overlayEnable)) && app.Settings!.IsOverlayEnabled, "enable application overlay");
                 Assert((int?)baseline["processId"] == Environment.ProcessId && (int?)rollback["processId"] == Environment.ProcessId, "same process throughout");
             }
             catch (Exception ex) { Console.WriteLine(ex); failures++; }

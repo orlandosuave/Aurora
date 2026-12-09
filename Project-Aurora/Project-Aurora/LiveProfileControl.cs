@@ -144,18 +144,75 @@ internal sealed class LiveProfileControl : IDisposable
                     .Select(t => t.FullName + ", AuroraRgb")
                     .Distinct().OrderBy(n => n, StringComparer.Ordinal))
             };
-        if (verb == "inspect" || verb == "layers" || verb == "layer-rename" ||
-            verb == "layer-enable" || verb == "layer-move")
+        if (verb == "profile-create")
+        {
+            var name = ReadName(request);
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.') || name.EndsWith(' '))
+                throw new InvalidDataException("Invalid profile filename.");
+            if (app.Profiles.Any(p => string.Equals(p.ProfileName, name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Profile name already exists.");
+            var created = app.AddNewProfile(name) ?? throw new InvalidOperationException("Profile creation failed.");
+            var response = Describe(app, created, false);
+            response["persistence"] = "native-save-requested";
+            return response;
+        }
+        if (verb == "application-inspect" || verb == "application-enable" || verb == "application-overlay")
+        {
+            var settings = app.Settings ?? throw new InvalidOperationException("Application settings unavailable.");
+            if (verb != "application-inspect")
+            {
+                if (request["enabled"]?.Type != JTokenType.Boolean)
+                    throw new InvalidDataException("Boolean enabled required.");
+                if (verb == "application-enable") settings.IsEnabled = (bool)request["enabled"]!;
+                else settings.IsOverlayEnabled = (bool)request["enabled"]!;
+            }
+            return new JObject { ["ok"] = true, ["application"] = app.Config.ID,
+                ["enabled"] = settings.IsEnabled, ["overlayEnabled"] = settings.IsOverlayEnabled,
+                ["hidden"] = settings.Hidden, ["persistence"] = verb == "application-inspect" ? "not-requested" : "native-change-notification" };
+        }
+        if (verb == "inspect" || verb == "profile-rename" || verb == "layers" || verb == "layer-rename" ||
+            verb == "layer-enable" || verb == "layer-move" || verb == "layer-add" ||
+            verb == "layer-opacity" || verb == "layer-color")
         {
             var id = (string?)request["id"];
             var targetProfile = app.Profiles.SingleOrDefault(p => string.Equals(Id(p), id, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidDataException("Explicit valid profile ID required.");
             if (verb == "inspect")
                 return Describe(app, targetProfile, false);
+            if (verb == "profile-rename")
+            {
+                var name = ReadName(request);
+                if (app.Profiles.Any(p => !ReferenceEquals(p, targetProfile) &&
+                    string.Equals(p.ProfileName, name, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Profile name already exists.");
+                targetProfile.ProfileName = name;
+                app.SaveProfile(targetProfile);
+                var response = Describe(app, targetProfile, false);
+                response["persistence"] = "native-save-requested";
+                return response;
+            }
             var collection = (string?)request["collection"] ?? "normal";
             var layers = collection switch { "normal" => targetProfile.Layers, "overlay" => targetProfile.OverlayLayers,
                 _ => throw new InvalidDataException("Collection must be normal or overlay.") };
-            if (verb != "layers")
+            if (verb == "layer-add")
+            {
+                if (targetProfile.Layers.Count + targetProfile.OverlayLayers.Count >= 256)
+                    throw new InvalidDataException("Layer limit reached.");
+                var name = ReadName(request);
+                var handlerName = (string?)request["handler"];
+                var handlerType = app.AllowedLayers.Select(l => l.Type).Distinct()
+                    .SingleOrDefault(t => IsBuiltInHandler(app, t) &&
+                        string.Equals(t.FullName + ", AuroraRgb", handlerName, StringComparison.Ordinal))
+                    ?? throw new InvalidDataException("Unsupported effect handler.");
+                var handler = (ILayerHandler?)Activator.CreateInstance(handlerType)
+                    ?? throw new InvalidOperationException("Effect construction failed.");
+                var added = new Layer(name, handler);
+                try { added.SetProfile(app); }
+                catch { added.Dispose(); throw; }
+                layers.Add(added);
+                app.SaveProfile(targetProfile);
+            }
+            else if (verb != "layers")
             {
                 // An index is valid only with a matching snapshot name and handler.
                 var index = ReadIndex(request, "index", layers.Count);
@@ -176,6 +233,20 @@ internal sealed class LiveProfileControl : IDisposable
                         throw new InvalidDataException("Boolean enabled required.");
                     layer.Enabled = (bool)request["enabled"]!;
                 }
+                else if (verb == "layer-opacity")
+                {
+                    var value = ReadUnit(request);
+                    layer.Handler.Properties._LayerOpacity = value;
+                }
+                else if (verb == "layer-color")
+                {
+                    var value = (string?)request["color"];
+                    if (value == null || value.Length != 9 || value[0] != '#' ||
+                        !uint.TryParse(value.AsSpan(1), System.Globalization.NumberStyles.AllowHexSpecifier,
+                            System.Globalization.CultureInfo.InvariantCulture, out var argb))
+                        throw new InvalidDataException("Color must be #AARRGGBB.");
+                    layer.Handler.Properties._PrimaryColor = Color.FromArgb(unchecked((int)argb));
+                }
                 else
                     layers.Move(index, ReadIndex(request, "destination", layers.Count));
                 app.SaveProfile(targetProfile);
@@ -187,7 +258,9 @@ internal sealed class LiveProfileControl : IDisposable
                 ["layers"] = new JArray(layers.Select((l,i) => new JObject
                 {
                     ["index"] = i, ["name"] = l.Name, ["enabled"] = l.Enabled,
-                    ["handler"] = l.Handler.GetType().FullName
+                    ["handler"] = l.Handler.GetType().FullName,
+                    ["opacity"] = l.Handler.Properties._LayerOpacity,
+                    ["primaryColor"] = l.Handler.Properties._PrimaryColor is Color c ? "#" + c.ToArgb().ToString("X8") : null
                 }))
             };
         }
@@ -228,6 +301,26 @@ internal sealed class LiveProfileControl : IDisposable
         }
         app.InstallLiveProfile(profile, profileId, raw, activate);
         return Describe(app, profile, false);
+    }
+
+    private static string ReadName(JObject request)
+    {
+        if (request["name"]?.Type != JTokenType.String)
+            throw new InvalidDataException("Name required.");
+        var name = (string)request["name"]!;
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 128 || name.Any(char.IsControl))
+            throw new InvalidDataException("Invalid name.");
+        return name;
+    }
+
+    private static double ReadUnit(JObject request)
+    {
+        if (request["value"]?.Type != JTokenType.Float && request["value"]?.Type != JTokenType.Integer)
+            throw new InvalidDataException("Numeric value required.");
+        var value = (double)request["value"]!;
+        if (!double.IsFinite(value) || value < 0 || value > 1)
+            throw new InvalidDataException("Value must be within 0 to 1.");
+        return value;
     }
 
     private static int ReadIndex(JObject request, string key, int count)
