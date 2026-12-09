@@ -1,0 +1,130 @@
+--- a/Project-Aurora/Project-Aurora/LiveProfileControl.cs
++++ b/Project-Aurora/Project-Aurora/LiveProfileControl.cs
+@@ -102,6 +102,21 @@
+     private static JObject Execute(JObject request)
+     {
+         var verb = (string?)request["command"];
++        if (verb == "applications")
++        {
++            var manager = Global.LightingStateManager?.ApplicationManager
++                ?? throw new InvalidOperationException("Application manager unavailable.");
++            return new JObject
++            {
++                ["ok"] = true,
++                ["applications"] = new JArray(manager.Events.Values.OrderBy(a => a.Config.ID, StringComparer.Ordinal)
++                    .Select(a => new JObject { ["id"] = a.Config.ID, ["name"] = a.Config.Name,
++                        ["initialized"] = a.Initialized, ["enabled"] = a.IsEnabled,
++                        ["overlayEnabled"] = a.IsOverlayEnabled }))
++            };
++        }
++        if (verb == "settings-list" || verb == "settings-get" || verb == "settings-set")
++            return BrightnessSettings(request, verb);
+         var appId = (string?)request["application"];
+         if (string.IsNullOrWhiteSpace(appId) || appId.Length > 128)
+             throw new InvalidDataException("Explicit application required.");
+@@ -129,6 +144,53 @@
+                     .Select(t => t.FullName + ", AuroraRgb")
+                     .Distinct().OrderBy(n => n, StringComparer.Ordinal))
+             };
++        if (verb == "inspect" || verb == "layers" || verb == "layer-rename" ||
++            verb == "layer-enable" || verb == "layer-move")
++        {
++            var id = (string?)request["id"];
++            var targetProfile = app.Profiles.SingleOrDefault(p => string.Equals(Id(p), id, StringComparison.OrdinalIgnoreCase))
++                ?? throw new InvalidDataException("Explicit valid profile ID required.");
++            if (verb == "inspect")
++                return Describe(app, targetProfile, false);
++            var collection = (string?)request["collection"] ?? "normal";
++            var layers = collection switch { "normal" => targetProfile.Layers, "overlay" => targetProfile.OverlayLayers,
++                _ => throw new InvalidDataException("Collection must be normal or overlay.") };
++            if (verb != "layers")
++            {
++                // An index is valid only with a matching snapshot name and handler.
++                var index = ReadIndex(request, "index", layers.Count);
++                var layer = layers[index];
++                if (!string.Equals((string?)request["expectedName"], layer.Name, StringComparison.Ordinal) ||
++                    !string.Equals((string?)request["expectedHandler"], layer.Handler.GetType().FullName, StringComparison.Ordinal))
++                    throw new InvalidDataException("Layer changed; list again.");
++                if (verb == "layer-rename")
++                {
++                    var name = (string?)request["name"];
++                    if (string.IsNullOrWhiteSpace(name) || name.Length > 128)
++                        throw new InvalidDataException("Invalid layer name.");
++                    layer.Name = name;
++                }
++                else if (verb == "layer-enable")
++                {
++                    if (request["enabled"]?.Type != JTokenType.Boolean)
++                        throw new InvalidDataException("Boolean enabled required.");
++                    layer.Enabled = (bool)request["enabled"]!;
++                }
++                else
++                    layers.Move(index, ReadIndex(request, "destination", layers.Count));
++                app.SaveProfile(targetProfile);
++            }
++            return new JObject
++            {
++                ["ok"] = true, ["id"] = Id(targetProfile), ["collection"] = collection,
++                ["persistence"] = verb == "layers" ? "not-requested" : "native-save-requested",
++                ["layers"] = new JArray(layers.Select((l,i) => new JObject
++                {
++                    ["index"] = i, ["name"] = l.Name, ["enabled"] = l.Enabled,
++                    ["handler"] = l.Handler.GetType().FullName
++                }))
++            };
++        }
+         if (verb == "status")
+             return Describe(app, app.Profile, false);
+         if (verb == "select")
+@@ -168,6 +230,51 @@
+         return Describe(app, profile, false);
+     }
+ 
++    private static int ReadIndex(JObject request, string key, int count)
++    {
++        if (request[key]?.Type != JTokenType.Integer)
++            throw new InvalidDataException("Integer " + key + " required.");
++        var index = (long)request[key]!;
++        if (index < 0 || index >= count)
++            throw new InvalidDataException("Index out of range.");
++        return (int)index;
++    }
++
++    private static JObject BrightnessSettings(JObject request, string verb)
++    {
++        var config = Global.Configuration ?? throw new InvalidOperationException("Configuration unavailable.");
++        var names = new[] { "GlobalBrightness", "KeyboardBrightness", "PeripheralBrightness" };
++        float Get(string name) => name switch
++        {
++            "GlobalBrightness" => config.GlobalBrightness,
++            "KeyboardBrightness" => config.KeyboardBrightness,
++            "PeripheralBrightness" => config.PeripheralBrightness,
++            _ => throw new InvalidDataException("Unsupported setting.")
++        };
++        if (verb == "settings-list")
++            return new JObject { ["ok"] = true, ["settings"] = new JArray(names.Select(n =>
++                new JObject { ["name"] = n, ["value"] = Get(n), ["min"] = 0, ["max"] = 1 })) };
++        var name = (string?)request["name"] ?? "";
++        _ = Get(name);
++        if (verb == "settings-set")
++        {
++            if (request["value"]?.Type != JTokenType.Float && request["value"]?.Type != JTokenType.Integer)
++                throw new InvalidDataException("Numeric brightness required.");
++            var value = (double)request["value"]!;
++            if (!double.IsFinite(value) || value < 0 || value > 1)
++                throw new InvalidDataException("Brightness must be within 0 to 1.");
++            switch (name)
++            {
++                case "GlobalBrightness": config.GlobalBrightness = (float)value; break;
++                case "KeyboardBrightness": config.KeyboardBrightness = (float)value; break;
++                case "PeripheralBrightness": config.PeripheralBrightness = (float)value; break;
++            }
++            // Existing config PropertyChanged subscriptions own persistence.
++        }
++        return new JObject { ["ok"] = true, ["name"] = name, ["value"] = Get(name),
++            ["persistence"] = verb == "settings-set" ? "native-change-notification" : "not-requested" };
++    }
++
+     private static string Id(ApplicationProfile profile) => Path.GetFileNameWithoutExtension(profile.ProfileFilepath);
+ 
+     private static JObject Describe(Application app, ApplicationProfile profile, bool reused)
