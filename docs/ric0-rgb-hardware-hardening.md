@@ -41,3 +41,33 @@ Implement and test native HID enumeration/exclusive handle, physical key
 mapping, independent packet fixtures, IPC adapter and rollback. Hardware
 compatibility, real-device validation, reboot/suspend/hotplug and packaging
 are all outstanding. Do not enable managed mode or direct HID in production.
+
+## Follow-up — native Windows interface and owner lifetime
+- Separate GPL research executable uses Windows SetupAPI and HID metadata APIs.
+  It enumerates with zero desired access and shared handles; no writes.
+  Exact read-only physical inventory on Alienware confirmed one matching
+  BlackWidow Chroma (1532:0203, MI 02, usage 1/2, feature length 91) and one
+  Naga Trinity (1532:0067, MI 00, usage 1/2, feature length 91).
+  Twelve other collections were correctly excluded. No paths/serials logged.
+- Added exclusive-handle and full-frame HidD_SetFeature implementation;
+  no executable command exposes it. Requires exactly 91-byte reports,
+  correct CRC, volatile-only command allowlist, complete ordered rows and
+  final apply command. Copies frame before validation; serialized paced
+  writes; releases handle on write failure. Exclusive opening and actual
+  feature writes remain untested. A provider ownership broker and Aurora
+  adapter remain necessary before any physical write.
+- Compiled .NET 10 research executable on Alienware with warnings-as-errors.
+  64/64 policy assertions passed, including 9 fixtures exported by the
+  C++ reference encoder, invalid packets, incomplete/reordered/extra
+  frames, exact report size and endpoint ambiguity. Fixtures derive from
+  our reference encoder, not an independent upstream capture.
+- Managed OpenRGB now creates a private Windows kill-on-close job and
+  assigns its own child. Windows standalone test suite 22/22 passed
+  including termination of an assigned mock child on job close. Process
+  launch and job assignment are not atomic; no detection is enabled during
+  that window. Graceful shutdown and crash/restart supervision still open.
+- Alienware lacks qmake, jom and MSVC on PATH and no VS installer or C:\Qt
+  was found. To avoid installing a large toolchain on the gaming workstation,
+  add a build-only hosted Windows workflow on the hardware branch, pinned
+  to the exact headless candidate. No engine execution, artifact release,
+  or production deployment. Build result must be verified separately.

@@ -3,6 +3,11 @@ using System.Net.Sockets;
 using System.Buffers.Binary;
 using AuroraDeviceManager.Devices.RGBNet.Implementations;
 
+if (args.Length == 1 && args[0] == "--job-child")
+{
+    await Task.Delay(TimeSpan.FromMinutes(1));
+    return;
+}
 int passed = 0;
 void Check(bool value, string name) {
     if (!value) throw new Exception("FAIL: " + name);
@@ -58,4 +63,22 @@ try {
     throw new Exception("Invalid port accepted");
 } catch (ArgumentOutOfRangeException) { Check(true, "invalid port rejected"); }
 engine.Stop();
+var self = Environment.ProcessPath ?? throw new Exception("No executable path");
+var childStart = new System.Diagnostics.ProcessStartInfo(self) { UseShellExecute = false, CreateNoWindow = true };
+if (Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+    childStart.ArgumentList.Add(typeof(ManagedEngineJob).Assembly.Location);
+childStart.ArgumentList.Add("--job-child");
+using (var child = System.Diagnostics.Process.Start(childStart) ?? throw new Exception("Cannot start mock child"))
+{
+    try
+    {
+        using (var job = new ManagedEngineJob())
+        {
+            job.Assign(child);
+            Check(!child.HasExited, "mock child assigned");
+        }
+        Check(child.WaitForExit(5000), "job close terminates only assigned mock child");
+    }
+    finally { if (!child.HasExited) child.Kill(); }
+}
 Console.WriteLine($"PASS: {passed} assertions; no RGB hardware accessed");

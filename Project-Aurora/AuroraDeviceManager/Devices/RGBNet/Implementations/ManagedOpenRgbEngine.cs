@@ -9,6 +9,7 @@ internal sealed class ManagedOpenRgbEngine
 {
     private readonly object _gate = new();
     private Process? _child;
+    private ManagedEngineJob? _job;
     private int _port;
     private bool _ready;
 
@@ -65,10 +66,20 @@ internal sealed class ManagedOpenRgbEngine
                          "--server-port", port.ToString(System.Globalization.CultureInfo.InvariantCulture),
                          "--nodetect", "--noautoconnect", "--config", configDirectory })
                 start.ArgumentList.Add(argument);
-            child = Process.Start(start) ?? throw new InvalidOperationException("Could not start OpenRGB engine.");
-            _child = child;
-            _port = port;
-            _ready = false;
+            _job = new ManagedEngineJob();
+            try
+            {
+                child = Process.Start(start) ?? throw new InvalidOperationException("Could not start OpenRGB engine.");
+                _child = child;
+                _job.Assign(child);
+                _port = port;
+                _ready = false;
+            }
+            catch
+            {
+                Stop();
+                throw;
+            }
         }
 
         try
@@ -134,7 +145,11 @@ internal sealed class ManagedOpenRgbEngine
             var child = _child;
             _ready = false;
             if (child == null)
+            {
+                _job?.Dispose();
+                _job = null;
                 return;
+            }
             try
             {
                 if (!child.HasExited)
@@ -155,6 +170,8 @@ internal sealed class ManagedOpenRgbEngine
                 {
                     _child = null;
                     child.Dispose();
+                    _job?.Dispose();
+                    _job = null;
                 }
             }
         }

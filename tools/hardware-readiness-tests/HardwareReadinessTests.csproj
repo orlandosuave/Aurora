@@ -6,5 +6,6 @@
   <ItemGroup Condition="Exists('../../Project-Aurora/AuroraDeviceManager/Devices/RGBNet/Implementations/OpenRgbSdkReadiness.cs')">
     <Compile Include="../../Project-Aurora/AuroraDeviceManager/Devices/RGBNet/Implementations/OpenRgbSdkReadiness.cs" />
     <Compile Include="../../Project-Aurora/AuroraDeviceManager/Devices/RGBNet/Implementations/ManagedOpenRgbEngine.cs" />
+    <Compile Include="../../Project-Aurora/AuroraDeviceManager/Devices/RGBNet/Implementations/ManagedEngineJob.cs" />
   </ItemGroup>
 </Project>
