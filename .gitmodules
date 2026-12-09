@@ -4,3 +4,6 @@
 [submodule "openrgb-headless"]
 	path = third-party/openrgb-headless
 	url = https://github.com/hello-nexus/openrgb-headless.git
+[submodule "alien-tools"]
+	path = third-party/alien-tools
+	url = https://github.com/T-Troll/alien-tools.git

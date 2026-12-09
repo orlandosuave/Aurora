@@ -1,0 +1,38 @@
+name: RIC0 RGB AlienFX SDK source build
+on:
+  push:
+    branches: [feature/ric0-rgb-hardware-hardening]
+    paths:
+      - '.github/workflows/ric0-alienfx-sdk-build.yml'
+      - 'third-party/alien-tools'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve exact SDK source
+        shell: bash
+        run: |
+          git submodule update --init -- third-party/alien-tools
+          test "$(git -C third-party/alien-tools rev-parse HEAD)" = 3361496c7645d77e91f9408b446e3280b458510b
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile lighting-only SDK from source
+        shell: pwsh
+        run: |
+          $project = 'third-party/alien-tools/AlienRGB-SDK/AlienRGB_SDK/AlienRGB_SDK_noACPI.vcxproj'
+          $out = Join-Path $env:RUNNER_TEMP 'ric0-alien-sdk-out'
+          $obj = Join-Path $env:RUNNER_TEMP 'ric0-alien-sdk-obj'
+          msbuild $project /t:Rebuild /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 "/p:OutDir=$out\" "/p:IntDir=$obj\"
+          if ($LASTEXITCODE -ne 0) { throw 'SDK build failed' }
+          $libs = Get-ChildItem $out -Filter '*.lib'
+          if (-not $libs) { throw 'No SDK library produced' }
+          $libs | Get-FileHash -Algorithm SHA256
+          Write-Host 'Build-only verification. No hardware access or release.'
