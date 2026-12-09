@@ -15,3 +15,8 @@ Fourteen explicit routes, including the five phase 1 routes. Nine additional rou
 
 ## Next
 Add safe profile create/clone/rename/delete with persistence and deletion regression, typed layer properties and creation/removal; expand the settings allowlist with per-setting validation and lifecycle semantics. Register fork and transfer reviewed patches before upstream integration. Track semantic operation coverage, not UI tag counts.
+
+## RIC0 RGB consolidation — 2026-12-08
+The product branch is now the canonical development location. Foundation f4eed4e and Phase 2 93151b1 were cherry-picked with provenance as a9dbfdc9 and b6621438; stable patch IDs matched both originals. All three patches were applied directly to the product source in cd6790a7. Do not reapply the historical patches to this branch. Use the Phase 2 PowerShell client and harness as the current baseline. Three inventory unit tests passed after consolidation; the integrated product branch still requires a clean Windows build and named-pipe tests. Prior 33/33 assertions are evidence for the earlier candidate, not a fresh integrated-product test run.
+
+The old AI Lab Operations staging branches and their server worktrees were removed after the product push was verified. The NAS backup policy rejected branch deletion; historical backup references remain protected and are not development branches. The isolated Windows build/evidence directory was renamed to RIC0-RGB-CLI-Build-20261208; the Phase 2 client hash and dispatcher source hash (normalized line endings) match the product copy. No production installation was changed. Continue only on product/ric0-rgb; the next task is completing the CLI parity ledger and expanding commands.
