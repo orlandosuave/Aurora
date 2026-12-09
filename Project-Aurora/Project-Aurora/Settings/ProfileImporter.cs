@@ -720,6 +720,35 @@ public static class ProfileImporter
     /// <summary>
     /// Imports a json profile into the given application.
     /// </summary>
+
+    internal static ApplicationProfile DeserializeValidatedLiveProfile(Application app, string json)
+    {
+        var jsonSerializerSettings = new JsonSerializerSettings
+            {
+                ObjectCreationHandling = ObjectCreationHandling.Replace,
+                TypeNameHandling = TypeNameHandling.Auto,
+                TypeNameAssemblyFormatHandling = TypeNameAssemblyFormatHandling.Simple,
+                SerializationBinder = new AuroraSerializationBinder(),
+                Converters = [
+                    new ObservableCollectionJsonConverter(),
+                    new EnumConverter(),
+                    new SingleToDoubleConverter(),
+                    new OverrideTypeConverter(),
+                    new TypeAnnotatedObjectConverter(),
+                    new ObjectDictionaryJsonConverterAdapter(),
+                    new StringDictionaryJsonConverterAdapter(),
+                    new SingleDictionaryJsonConverterAdapter(),
+                    new DoubleDictionaryJsonConverterAdapter<dynamic>(),
+                    new SortedDictionaryAdapter(),
+                    new VariableRegistryDictionaryConverter(),
+                    new UltimateListJsonConverter(),
+                ],
+            };
+
+        return (ApplicationProfile)(JsonConvert.DeserializeObject(json, app.Config.ProfileType, jsonSerializerSettings)
+            ?? throw new JsonSerializationException("Profile is empty."));
+    }
+
     private static void ImportJson(this Application app, string filepath)
     {
         try

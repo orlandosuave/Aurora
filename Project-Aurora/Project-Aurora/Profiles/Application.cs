@@ -204,6 +204,61 @@ public class Application : ObjectSettings<ApplicationSettings>, ILightEvent, INo
         return newProfile;
     }
 
+    // Called only on the dispatcher, after the entire profile is validated.
+    internal void InstallLiveProfile(ApplicationProfile profile, string profileId, string content, bool activate)
+    {
+        if (Disposed || !Initialized || Profile == null)
+            throw new InvalidOperationException("Application not initialized.");
+        var dir = GetProfileFolderPath();
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, profileId + ".json");
+        if (File.Exists(path))
+            throw new InvalidOperationException("Profile ID exists on disk but is not loaded; retry after startup.");
+        var staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var committed = false;
+        try
+        {
+            File.WriteAllText(staged, content, System.Text.Encoding.UTF8);
+            File.Move(staged, path); // No replacement; never overwrite an existing profile.
+            committed = true;
+            profile.ProfileFilepath = path;
+            Profiles.Add(profile); // Existing collection handler associates all layers with this application.
+            // Match native load behavior: persist later edits, including when imported but not active.
+            Attach(profile.Layers);
+            Attach(profile.OverlayLayers);
+            if (activate)
+                SwitchToProfile(profile);
+        }
+        catch
+        {
+            if (!ReferenceEquals(Profile, profile))
+            {
+                Profiles.Remove(profile);
+                if (committed) File.Delete(path);
+                profile.Dispose();
+            }
+            throw;
+        }
+        finally
+        {
+            if (File.Exists(staged)) File.Delete(staged);
+        }
+
+        void Attach(ObservableCollection<Layer> collection)
+        {
+            void Watch(Layer layer) =>
+                WeakEventManager<Layer, PropertyChangedEventArgs>.AddHandler(layer, nameof(layer.PropertyChanged),
+                    (_, e) => { if (e.PropertyName != nameof(Layer.Error)) SaveProfile(profile, path); });
+            foreach (var layer in collection) Watch(layer);
+            collection.CollectionChanged += (_, e) =>
+            {
+                SaveProfile(profile, path);
+                if (e.NewItems != null)
+                    foreach (Layer layer in e.NewItems) Watch(layer);
+            };
+        }
+    }
+
     public void DeleteProfile(ApplicationProfile? profile)
     {
         if (Disposed)

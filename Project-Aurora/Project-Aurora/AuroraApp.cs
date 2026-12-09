@@ -32,6 +32,7 @@ public sealed class AuroraApp : IDisposable
 
     private readonly AuroraTrayIcon _trayIcon;
     private readonly bool _isSilent;
+    private readonly LiveProfileControl _liveProfileControl = new();
 
     public AuroraApp(bool isSilent)
     {
@@ -111,6 +112,7 @@ public sealed class AuroraApp : IDisposable
 
         var lsm = await LightingStateManagerModule.LightningStateManager;
         lsm.ApplicationManager.InitializeApps();
+        _liveProfileControl.Start();
 
         //Debug Windows on Startup
         if (Global.Configuration.BitmapWindowOnStartUp)
@@ -121,6 +123,7 @@ public sealed class AuroraApp : IDisposable
 
     public Task Shutdown()
     {
+        _liveProfileControl.Dispose();
         var tasks = _modules.Select(async m =>
         {
             try
@@ -178,6 +181,7 @@ public sealed class AuroraApp : IDisposable
 
     public void Dispose()
     {
+        _liveProfileControl.Dispose();
         _trayIcon.Dispose();
     }
 }
