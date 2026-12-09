@@ -170,15 +170,33 @@ internal sealed class LiveProfileControl : IDisposable
                 ["enabled"] = settings.IsEnabled, ["overlayEnabled"] = settings.IsOverlayEnabled,
                 ["hidden"] = settings.Hidden, ["persistence"] = verb == "application-inspect" ? "not-requested" : "native-change-notification" };
         }
-        if (verb == "inspect" || verb == "profile-rename" || verb == "layers" || verb == "layer-rename" ||
+        if (verb == "inspect" || verb == "profile-rename" || verb == "profile-export" || verb == "profile-clone" || verb == "layers" || verb == "layer-rename" ||
             verb == "layer-enable" || verb == "layer-move" || verb == "layer-add" ||
-            verb == "layer-opacity" || verb == "layer-color")
+            verb == "layer-opacity" || verb == "layer-color" || verb == "layer-duplicate" || verb == "layer-remove")
         {
             var id = (string?)request["id"];
             var targetProfile = app.Profiles.SingleOrDefault(p => string.Equals(Id(p), id, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidDataException("Explicit valid profile ID required.");
             if (verb == "inspect")
                 return Describe(app, targetProfile, false);
+            if (verb == "profile-export" || verb == "profile-clone")
+            {
+                var rawProfile = JsonConvert.SerializeObject(targetProfile, Formatting.None,
+                    new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.Auto });
+                if (Encoding.UTF8.GetByteCount(rawProfile) > MaximumRequestBytes / 2)
+                    throw new InvalidDataException("Profile exceeds CLI export limit (2 MiB).");
+                if (verb == "profile-export")
+                    return new JObject { ["ok"] = true, ["id"] = Id(targetProfile), ["profileJson"] = rawProfile,
+                        ["persistence"] = "not-requested" };
+                var cloneName = ReadName(request);
+                if (app.Profiles.Any(p => string.Equals(p.ProfileName, cloneName, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Profile name already exists.");
+                if (request["activate"] != null && request["activate"]?.Type != JTokenType.Boolean)
+                    throw new InvalidDataException("Boolean activate required.");
+                var cloneDoc = ParseObject(rawProfile);
+                cloneDoc["ProfileName"] = cloneName;
+                return InstallDocument(app, cloneDoc, (bool?)request["activate"] ?? false, true);
+            }
             if (verb == "profile-rename")
             {
                 var name = ReadName(request);
@@ -220,7 +238,30 @@ internal sealed class LiveProfileControl : IDisposable
                 if (!string.Equals((string?)request["expectedName"], layer.Name, StringComparison.Ordinal) ||
                     !string.Equals((string?)request["expectedHandler"], layer.Handler.GetType().FullName, StringComparison.Ordinal))
                     throw new InvalidDataException("Layer changed; list again.");
-                if (verb == "layer-rename")
+                if (layers.Count(l => l.Name == layer.Name && l.Handler.GetType() == layer.Handler.GetType()) != 1)
+                    throw new InvalidDataException("Layer snapshot is ambiguous; use unique layer names.");
+                if (verb == "layer-remove")
+                {
+                    if (request["confirm"]?.Type != JTokenType.Boolean || !(bool)request["confirm"]!)
+                        throw new InvalidDataException("Explicit confirmation required to remove a layer.");
+                    layers.RemoveAt(index);
+                    layer.Dispose();
+                }
+                else if (verb == "layer-duplicate")
+                {
+                    if (targetProfile.Layers.Count + targetProfile.OverlayLayers.Count >= 256)
+                        throw new InvalidDataException("Layer limit reached.");
+                    if (!IsBuiltInHandler(app, layer.Handler.GetType()))
+                        throw new InvalidDataException("Unsupported effect handler.");
+                    var copyName = ReadName(request);
+                    if (layers.Any(l => l.Name == copyName && l.Handler.GetType() == layer.Handler.GetType()))
+                        throw new InvalidDataException("Duplicate layer snapshot.");
+                    var copy = (Layer)layer.Clone();
+                    try { copy.Name = copyName; copy.SetProfile(app); }
+                    catch { copy.Dispose(); throw; }
+                    layers.Insert(index + 1, copy);
+                }
+                else if (verb == "layer-rename")
                 {
                     var name = (string?)request["name"];
                     if (string.IsNullOrWhiteSpace(name) || name.Length > 128)
@@ -278,9 +319,14 @@ internal sealed class LiveProfileControl : IDisposable
             throw new InvalidDataException("Unknown profile command.");
         var document = request["profile"] as JObject ?? throw new InvalidDataException("Profile object required.");
         var activate = (bool?)request["activate"] ?? true;
+        return InstallDocument(app, document, activate, false);
+    }
+
+    private static JObject InstallDocument(Application app, JObject document, bool activate, bool unique)
+    {
         var raw = document.ToString(Formatting.None);
         var idHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
-        var profileId = "generated-" + idHash;
+        var profileId = unique ? "clone-" + Guid.NewGuid().ToString("N") : "generated-" + idHash;
         var same = app.Profiles.SingleOrDefault(p => string.Equals(Id(p), profileId, StringComparison.OrdinalIgnoreCase));
         if (same != null)
         {

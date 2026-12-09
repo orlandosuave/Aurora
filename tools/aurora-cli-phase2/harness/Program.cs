@@ -231,6 +231,43 @@ class Program
                 Assert(Ok(await Request(overlayEnable)) && !app.Settings!.IsOverlayEnabled, "disable application overlay");
                 overlayEnable["enabled"] = true;
                 Assert(Ok(await Request(overlayEnable)) && app.Settings!.IsOverlayEnabled, "enable application overlay");
+                var export = await Request(Q("profile-export", id:aId));
+                var exported = JObject.Parse((string)export["profileJson"]!);
+                Assert(Ok(export) && (string?)exported["ProfileName"] == "Test A", "export in-memory profile");
+                Assert(!Ok(await Request(Q("profile-export", id:"missing"))), "reject missing export ID");
+                var clone = Q("profile-clone", id:aId, activate:false); clone["name"] = "CLI clone";
+                var cloned = await Request(clone);
+                Console.WriteLine("clone: " + cloned.ToString(Formatting.None));
+                Assert(Ok(cloned) && (bool?)cloned["active"] == false && (string?)cloned["id"] != aId, "clone independent profile without activation");
+                Assert(!Ok(await Request(clone)), "reject duplicate clone name");
+                if (Ok(cloned))
+                {
+                    var clonedId = (string?)cloned["id"];
+                    var cloneExport = await Request(Q("profile-export", id:clonedId));
+                    var clonedDoc = JObject.Parse((string)cloneExport["profileJson"]!);
+                    exported["ProfileName"] = "CLI clone";
+                    Assert(JToken.DeepEquals(exported, clonedDoc), "clone preserves full serialized profile");
+                    Assert(File.Exists(Path.Combine(FixtureDesktop.Root, clonedId + ".json")), "clone file created");
+                }
+                var duplicate = (JObject)opacity.DeepClone();
+                duplicate["command"] = "layer-duplicate"; duplicate["name"] = "CLI copy";
+                var dup = await Request(duplicate);
+                Assert(Ok(dup) && app.Profile!.Layers[i+1].Name == "CLI copy", "duplicate layer at adjacent index");
+                if (Ok(dup))
+                {
+                    var original = app.Profile!.Layers[i];
+                    var copied = app.Profile.Layers[i+1];
+                    Assert(!ReferenceEquals(original, copied) && !ReferenceEquals(original.Handler, copied.Handler) &&
+                        original.Handler.Properties._LayerOpacity == copied.Handler.Properties._LayerOpacity &&
+                        original.Handler.Properties._PrimaryColor == copied.Handler.Properties._PrimaryColor, "copy retains independent handler and properties");
+                    Assert(!Ok(await Request(duplicate)), "duplicate snapshot name rejected");
+                    var remove = (JObject)duplicate.DeepClone(); remove["command"] = "layer-remove";
+                    remove["index"] = i+1; remove["expectedName"] = "CLI copy";
+                    Assert(!Ok(await Request(remove)), "remove requires explicit confirmation");
+                    remove["confirm"] = true;
+                    Assert(Ok(await Request(remove)) && !app.Profile.Layers.Contains(copied) && app.Profile.Layers.Contains(original), "remove only selected layer");
+                    Assert(!Ok(await Request(remove)), "stale removal rejected");
+                }
                 Assert((int?)baseline["processId"] == Environment.ProcessId && (int?)rollback["processId"] == Environment.ProcessId, "same process throughout");
             }
             catch (Exception ex) { Console.WriteLine(ex); failures++; }

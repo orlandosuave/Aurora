@@ -30,3 +30,12 @@ The existing client now also supports:
 .\aurora.ps1 layer color -Id 'profile-id' -Index 0 -ExpectedName 'Solid' -ExpectedHandler 'AuroraRgb.Settings.Layers.SolidColorLayerHandler' -Color '#FF112233'
 ```
 Create selects the new profile using the native application method. Rename preserves the existing profile ID/filepath. Layer color accepts #AARRGGBB. Opacity and color update the base value; game-state overrides can alter the rendered result. Application switches use native settings. Save notifications are not verified on-disk acknowledgements. Full pipe and persistence validation remains required before deployment. Do not reapply historical patches to the product branch.
+
+## Product-integrated Phase 4
+```powershell
+.\aurora.ps1 profile export -Id 'profile-id'
+.\aurora.ps1 profile clone -Id 'profile-id' -Name 'Independent copy'
+.\aurora.ps1 layer duplicate -Id 'profile-id' -Index 0 -ExpectedName 'Solid' -ExpectedHandler 'AuroraRgb.Settings.Layers.SolidColorLayerHandler' -Name 'Solid copy'
+.\aurora.ps1 layer remove -Id 'profile-id' -Index 0 -ExpectedName 'Solid' -ExpectedHandler 'AuroraRgb.Settings.Layers.SolidColorLayerHandler' -ConfirmRemoval
+```
+Export returns native serialized profile JSON in the response's `profileJson` string (2 MiB serialized limit). Clone defaults to inactive, accepts `-Activate`, uses a distinct ID and the existing validated import policy (nonempty allowlisted layers, no enabled script metadata; unsupported metadata is rejected). Duplicate inserts adjacent to the original and uses native layer cloning. Remove requires explicit confirmation. All existing indexed layer writes now reject ambiguous matching name/handler snapshots. The UI can still resolve ambiguous legacy layers; stable layer IDs are a future improvement. Native save requests are not disk acknowledgements.
